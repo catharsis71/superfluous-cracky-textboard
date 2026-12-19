@@ -1063,8 +1063,8 @@ sub spam_engine(%)
 	my $spam_checker=compile_spam_checker(@spam_files);
 	my @fields=@included_fields?@included_fields:$query->param;
 	@fields=grep !$excluded_fields{$_},@fields if %excluded_fields;
-#	my $fulltext=join "\n",map decode_string($query->param($_),$charset),@fields;
-	my $fulltext=join "\n",map $query->param($_),@fields;
+	my $fulltext=join "\n",map decode_string($query->param($_),$charset),@fields;
+#	my $fulltext=join "\n",map $query->param($_),@fields;    #####This gives a warning about potential vulnerabilities; the fixed line above was commented out but seems to work fine
 	study $fulltext;
 
 	spam_screen($query) if $spam_checker->($fulltext);
