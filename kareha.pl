@@ -80,20 +80,19 @@ elsif($task eq "delete")
 {
 	my $password=$query->param("password");
 	my $fileonly=$query->param("fileonly");
-	my @posts=$query->param("delete");
-
+	my @posts=decode_string($query->param("delete")); #fix warning 2026-12
 	delete_stuff($password,$fileonly,@posts);
 }
 elsif($task eq "deletethread")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass($query->param("admin"));
+	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"))); #fix warning 2026-12
 
 	my $thread=$query->param("thread");
 	delete_thread($thread);
 }
 elsif($task eq "permasagethread")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass($query->param("admin"));
+	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"))); #fix warning 2026-12
 
 	my $thread=$query->param("thread");
 	my $state=$query->param("state");
@@ -101,16 +100,14 @@ elsif($task eq "permasagethread")
 }
 elsif($task eq "closethread")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"),$charset));
-
+	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"))); #fix warning 2026-12
 	my $thread=$query->param("thread");
 	my $state=$query->param("state");
 	close_thread($thread,$state);
 }
 elsif($task eq "rebuild")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"),$charset));
-
+	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"))); #fix warning 2026-12
 	build_pages();
 	update_threads();
 }
