@@ -1080,7 +1080,7 @@ sub spam_screen($)
 	print "trying to use an URL that is listed in the spam file. Try ";
 	print "editing your post to remove it. Sorry for any inconvenience.</p>";
 	print "<small style='color:white'><small>";
-	print "$_<br>" for(map $query->param($_),$query->param);
+	print "$_<br>" for(map decode_string($query->param($_)),$query->param); #fix warning 2026-12
 	print "</small></small>";
 
 	exit 0;
