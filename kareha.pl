@@ -101,7 +101,7 @@ elsif($task eq "permasagethread")
 }
 elsif($task eq "closethread")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass($query->param("admin"));
+	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"),$charset));
 
 	my $thread=$query->param("thread");
 	my $state=$query->param("state");
@@ -109,7 +109,7 @@ elsif($task eq "closethread")
 }
 elsif($task eq "rebuild")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass($query->param("admin"));
+	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"),$charset));
 
 	build_pages();
 	update_threads();
