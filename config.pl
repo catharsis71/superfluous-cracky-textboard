@@ -7,7 +7,7 @@
 
 # System config
 use constant ADMIN_PASS => '########';			# Admin password. For fucks's sake, change this.
-use constant SECRET => '####################################################################################################';                          # Cryptographic secret. CHANGE THIS to something totally random, and long.
+use constant SECRET => '####################################################################################################'; #Cryptographic secret. CHANGE THIS to something totally random, and long.
 #use constant CAPPED_TRIPS => ('!!example1'=>' capcode','!!example2'=>' <em>cap</em>');	# Admin tripcode hash, for startng threads when locked down, and similar. Format is '!trip'=>'capcode', where 'capcode' is what is shown instead of the trip. This can contain HTML, but keep it valid XHTML!
 
 # Page look
@@ -105,7 +105,7 @@ use constant ENABLE_DELETION => 0;				# Enable user deletion of posts. (0: no, 1
 #use constant HTML_BACKLOG => 'subback.html';	# Name of backlog html file
 #use constant RSS_FILE => 'index.rss';			# RSS file. Set to '' to disable RSS support.
 #use constant JS_FILE => 'kareha.js';			# Location of the js file
-#use constant SPAM_FILES => ('spam.txt');		# Spam definition files, as a Perl list.
+use constant SPAM_FILES => ('spam.txt','myspam.txt');		# Spam definition files, as a Perl list.
 												# Hints: * Set all boards to use the same file for easy updating.
 												#        * Set up two files, one being the official list from
 												#          http://wakaba.c3.cx/antispam/spam.txt, and one your own additions.
@@ -114,12 +114,12 @@ use constant ENABLE_DELETION => 0;				# Enable user deletion of posts. (0: no, 1
 #use constant ADMIN_SHOWN_LINES => 5;				# Number of post lines the admin script shows.
 #use constant ADMIN_SHOWN_POSTS => 10;				# Number of posts per thread the admin script shows.
 #use constant ADMIN_MASK_IPS => 0;					# Mask poster IP addresses in the admin script (0: no, 1: yes)
-#use constant ADMIN_EDITABLE_FILES => (SPAM_FILES); # A Perl list of all files that can be edited from the admin script.
+use constant ADMIN_EDITABLE_FILES => (); # A Perl list of all files that can be edited from the admin script.
                                                     # Hints: * If you don't trust your moderators, don't let them edit templates!
                                                     #          Templates can execute code on your server!
                                                     #        * If you still want to allow editing of templates, use
                                                     #          (SPAM_FILES,glob("include/*")) as a convenient shorthand.
-#use constant ADMIN_BAN_FILE => '.htaccess';		# Name of the file to write bans to
+use constant ADMIN_BAN_FILE => 'fake-htaccess';		# Name of the file to write bans to
 #use constant ADMIN_BAN_TEMPLATE => "\n# Banned at <var scalar localtime> (<var \$reason>)\nDeny from <var \$ip>\n";
 													# Format of the ban entries, using the template syntax.
 
