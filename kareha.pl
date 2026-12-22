@@ -3,6 +3,7 @@
 use CGI::Carp qw(fatalsToBrowser);
 
 use strict;
+use warnings;
 
 use CGI;
 use Data::Dumper;

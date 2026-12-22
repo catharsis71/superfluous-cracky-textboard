@@ -1,3 +1,6 @@
+use strict;
+use warnings;
+
 my %sjis_table=
 (
 	"\x00" => 0x0000,

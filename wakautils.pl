@@ -1,6 +1,7 @@
 # wakautils.pl v8.12
 
 use strict;
+use warnings;
 
 use Time::Local;
 use Socket;
