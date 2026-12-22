@@ -6,6 +6,11 @@ use warnings;
 use Time::Local;
 use Socket;
 
+# recursive subs need declaring up front, or perl hits the inner call before it knows the prototype
+sub do_wakabamark($;$$);
+sub make_date($$;@);
+sub cfg_expand($%);
+
 my $has_md5=0;
 eval 'use Digest::MD5 qw(md5)';
 $has_md5=1 unless $@;
@@ -31,15 +36,16 @@ sub url_regexp() { return $url_re }
 sub abbreviate_html($$$)
 {
 	my ($html,$max_lines,$approx_len)=@_;
-	my ($lines,$chars,@stack);
+	my ($lines,$chars)=(0,0);
+	my @stack;
 
 	return undef unless($max_lines);
 
 	while($html=~m!(?:([^<]+)|<(/?)(\w+).*?(/?)>)!g)
 	{
-		my ($text,$closing,$tag,$implicit)=($1,$2,lc($3),$4);
+		my ($text,$closing,$tag,$implicit)=($1,$2,lc(defined $3?$3:""),$4);
 
-		if($text) { $chars+=length $text; }
+		if(defined $text) { $chars+=length $text; }
 		else
 		{
 			push @stack,$tag if(!$closing and !$implicit);
@@ -72,7 +78,8 @@ sub abbreviate_html($$$)
 sub sanitize_html($%)
 {
 	my ($html,%tags)=@_;
-	my (@stack,$clean);
+	my @stack;
+	my $clean="";
 	my $entity_re=qr/&(?!\#[0-9]+;|\#x[0-9a-fA-F]+;|amp;|lt;|gt;)/;
 
 	while($html=~/(?:([^<]+)|<([^<>]*)>|(<))/sg)
@@ -83,7 +90,7 @@ sub sanitize_html($%)
 		{
 			$clean.="&lt;";
 		}
-		elsif($text)
+		elsif(defined $text) # not just if($text), that ate every lonely "0"
 		{
 			$text=~s/$entity_re/&amp;/g;
 			$text=~s/>/&gt;/g;
@@ -113,6 +120,7 @@ sub sanitize_html($%)
 					{
 						my %args;
 
+						$args="" unless defined $args;
 						$args=~s/\s/ /sg;
 
 						while($args=~/([a-z0-9_:\-\.]+)(?:\s*=\s*(?:'([^']*?)'|"([^"]*?)"|['"]?([^'" ]*))|)/gi)
@@ -176,7 +184,7 @@ sub describe_allowed(%)
 sub do_wakabamark($;$$)
 {
 	my ($text,$handler,$simplify)=@_;
-	my $res;
+	my $res="";
 
 	my @lines=split /(?:\r\n|\n|\r)/,$text;
 
@@ -190,13 +198,13 @@ sub do_wakabamark($;$$)
 			if($1 eq "1.") { $tag="ol"; $re=qr/[0-9]+\./; $skip=1; }
 			else { $tag="ul"; $re=qr/\Q$1\E/; $skip=0; }
 
-			while($lines[0]=~/^($re)(?: |\t)(.*)/)
+			while(@lines and $lines[0]=~/^($re)(?: |\t)(.*)/)
 			{
 				my $spaces=(length $1)+1;
 				my $item="$2\n";
 				shift @lines;
 
-				while($lines[0]=~/^(?: {1,$spaces}|\t)(.*)/) { $item.="$1\n"; shift @lines }
+				while(@lines and $lines[0]=~/^(?: {1,$spaces}|\t)(.*)/) { $item.="$1\n"; shift @lines }
 				$html.="<li>".do_wakabamark($item,$handler,1)."</li>";
 
 				if($skip) { while(@lines and $lines[0]=~/^\s*$/) { shift @lines; } } # skip empty lines
@@ -206,13 +214,13 @@ sub do_wakabamark($;$$)
 		elsif(/^(?:    |\t)/) # code sections
 		{
 			my @code;
-			while($lines[0]=~/^(?:    |\t)(.*)/) { push @code,$1; shift @lines; }
+			while(@lines and $lines[0]=~/^(?:    |\t)(.*)/) { push @code,$1; shift @lines; }
 			$res.="<pre><code>".(join "<br />",@code)."</code></pre>";
 		}
 		elsif(/^&gt;/) # quoted sections
 		{
 			my @quote;
-			while($lines[0]=~/^(&gt;.*)/) { push @quote,$1; shift @lines; }
+			while(@lines and $lines[0]=~/^(&gt;.*)/) { push @quote,$1; shift @lines; }
 			$res.="<blockquote>".do_spans($handler,@quote)."</blockquote>";
 
 			#while($lines[0]=~/^&gt;(.*)/) { push @quote,$1; shift @lines; }
@@ -221,7 +229,7 @@ sub do_wakabamark($;$$)
 		else # normal paragraph
 		{
 			my @text;
-			while($lines[0]!~/^(?:\s*$|1\. |[\*\+\-] |&gt;|    |\t)/) { push @text,shift @lines; }
+			while(@lines and $lines[0]!~/^(?:\s*$|1\. |[\*\+\-] |&gt;|    |\t)/) { push @text,shift @lines; }
 			if(!defined($lines[0]) and $simplify) { $res.=do_spans($handler,@text) }
 			else { $res.="<p>".do_spans($handler,@text)."</p>" }
 		}
@@ -286,6 +294,7 @@ sub compile_template($;$)
 
 		$html=~s/(['\\])/\\$1/g;
 		$code.="\$res.='$html';" if(length $html);
+		$args="" unless defined $args; # closing tags have no arguments
 		$args=~s/\\>/>/g;
 
 		if($tag)
@@ -301,13 +310,14 @@ sub compile_template($;$)
 				elsif($name eq 'const') { my $const=eval $args; $const=~s/(['\\])/\\$1/g; $code.='$res.=\''.$const.'\';' }
 				elsif($name eq 'if') { $code.='if(eval{'.$args.'}){' }
 				elsif($name eq 'loop')
-				{ $code.='my $__a=eval{'.$args.'};if($__a){for(@$__a){my %__v=%{$_};my %__ov;for(keys %__v){$__ov{$_}=$$_;$$_=$__v{$_};}' }
+				{ $code.='if(my $__a=eval{'.$args.'}){for(@$__a){my %__v=%{$_};my %__ov;for(keys %__v){$__ov{$_}=$$_;$$_=$__v{$_};}' }
 			}
 		}
 	}
 
 	my $sub=eval
-		'no strict; sub { '.
+		# an unset variable in a template just means "print nothing", so that one warning is noise in here
+		'no strict; no warnings "uninitialized"; sub { '.
 		'my $port=$ENV{SERVER_PORT}==80?"":":$ENV{SERVER_PORT}";'.
 		'my $self=$ENV{SCRIPT_NAME};'.
 		'my $absolute_self="http://$ENV{SERVER_NAME}$port$ENV{SCRIPT_NAME}";'.
@@ -336,6 +346,8 @@ sub include($)
 
 	open FILE,$filename or return '';
 	my $file=do { local $/; <FILE> };
+	close FILE;
+	return '' unless defined $file;
 
 	$file=~s/^\s+//;
 	$file=~s/\s+$//;
@@ -348,6 +360,8 @@ sub include($)
 sub forbidden_unicode($;$)
 {
 	my ($dec,$hex)=@_;
+	$dec="" unless defined $dec; # only one of these is ever set
+	$hex="" unless defined $hex;
 	return 1 if length($dec)>7 or length($hex)>7; # too long numbers
 	my $ord=($dec or hex $hex);
 
@@ -394,13 +408,15 @@ sub decode_string($;$$)
 	$str=decode($charset,$str) if $use_unicode;
 
 	$str=~s{(&#([0-9]*)([;&])|&#([x&])([0-9a-f]*)([;&]))}{
-		my $ord=($2 or hex $5);
-		if($3 eq '&' or $4 eq '&' or $5 eq '&') { $1 } # nested entities, leave as-is.
-		elsif(forbidden_unicode($2,$5))  { "" } # strip forbidden unicode chars
-		elsif($ord==35 or $ord==38) { $1 } # don't convert & or #
+		# only one half of the regexp matches, so the other half's groups are undef
+		my ($entity,$dec,$decend,$x,$hex,$hexend)=map { defined $_?$_:"" } ($1,$2,$3,$4,$5,$6);
+		my $ord=($dec or hex $hex);
+		if($decend eq '&' or $x eq '&' or $hexend eq '&') { $entity } # nested entities, leave as-is.
+		elsif(forbidden_unicode($dec,$hex))  { "" } # strip forbidden unicode chars
+		elsif($ord==35 or $ord==38) { $entity } # don't convert & or #
 		elsif($use_unicode) { chr $ord } # if we have unicode support, convert all entities
 		elsif($ord<128) { chr $ord } # otherwise just convert ASCII-range entities
-		else { $1 } # and leave the rest as-is.
+		else { $entity } # and leave the rest as-is.
 	}gei unless $noentities;
 
 	$str=~s/[\x00-\x08\x0b\x0c\x0e-\x1f]//g; # remove control chars
@@ -411,6 +427,7 @@ sub decode_string($;$$)
 sub escamp($)
 {
 	my ($str)=@_;
+	$str="" unless defined $str;
 	$str=~s/&/&amp;/g;
 	return $str;
 }
@@ -446,8 +463,8 @@ sub clean_to_js($)
 	$str=~s/&quot;/\\x22/g; #"
 	$str=~s/(&#39;|')/\\x27/g;
 	$str=~s/&#44;/,/g;
-	$str=~s/&#[0-9]+;/sprintf "\\u%04x",$1/ge;
-	$str=~s/&#x[0-9a-f]+;/sprintf "\\u%04x",hex($1)/gie;
+	$str=~s/&#([0-9]+);/sprintf "\\u%04x",$1/ge;
+	$str=~s/&#x([0-9a-f]+);/sprintf "\\u%04x",hex($1)/gie;
 	$str=~s/(\r\n|\r|\n)/\\n/g;
 
 	return "'$str'";
@@ -456,6 +473,7 @@ sub clean_to_js($)
 sub js_string($)
 {
 	my $str=shift;
+	$str="" unless defined $str;
 
 	$str=~s/\\/\\\\/g;
 	$str=~s/'/\\'/g;
@@ -526,11 +544,11 @@ sub get_http($;$$$)
 	} until ($line=~/^\r?\n/);
 
 	# body
-	my ($line,$output);
+	my $output="";
 	while($line=<$sock>)
 	{
 		$output.=$line;
-		last if $maxsize and $output>=$maxsize;
+		last if $maxsize and length($output)>=$maxsize;
 	}
 	undef $sock;
 
@@ -671,7 +689,7 @@ sub get_xhtml_content_type(;$$)
 	my ($charset,$usexhtml)=@_;
 	my $type;
 
-	if($usexhtml and $ENV{HTTP_ACCEPT}=~/application\/xhtml\+xml/) { $type="application/xhtml+xml"; }
+	if($usexhtml and defined $ENV{HTTP_ACCEPT} and $ENV{HTTP_ACCEPT}=~/application\/xhtml\+xml/) { $type="application/xhtml+xml"; }
 	else { $type="text/html"; }
 
 	$type.="; charset=$charset" if($charset);
@@ -685,6 +703,8 @@ sub expand_filename($)
 	return $filename if($filename=~m!^/!);
 	return $filename if($filename=~m!^\w+:!);
 
+	return $filename unless defined $ENV{SCRIPT_NAME}; # happens with perl -c
+
 	my ($self_path)=$ENV{SCRIPT_NAME}=~m!^(.*/)[^/]+$!;
 	return $self_path.$filename;
 }
@@ -696,7 +716,10 @@ sub expand_filename($)
 sub resolve_host($)
 {
 	my $ip=shift;
-	return (gethostbyaddr inet_aton($ip),AF_INET or $ip);
+	my ($family,$addr)=(AF_INET,inet_aton($ip));
+	($family,$addr)=(Socket::AF_INET6(),Socket::inet_pton(Socket::AF_INET6(),$ip)) if $ip=~/:/;
+	return $ip unless defined $addr;
+	return (gethostbyaddr($addr,$family) or $ip);
 }
 
 
@@ -712,7 +735,7 @@ sub process_tripcode($;$$$$)
 	if($name=~/^(.*?)((?<!&)#|\Q$tripkey\E)(.*)$/)
 	{
 		my ($namepart,$marker,$trippart)=($1,$2,$3);
-		my $trip;
+		my $trip="";
 	
 		$namepart=decode_string($namepart,$charset) unless $nonamedecoding;
 		$namepart=clean_string($namepart);
@@ -744,7 +767,7 @@ sub process_tripcode($;$$$$)
 		return ($namepart,$trip);
 	}
 
-	return clean_string($name) if $nonamedecoding;
+	return (clean_string($name),"") if $nonamedecoding;
 	return (clean_string(decode_string($name,$charset)),"");
 }
 
@@ -874,42 +897,59 @@ sub mask_ip($$;$)
 {
 	my ($ip,$key,$algorithm)=@_;
 
-	$ip=dot_to_dec($ip) if $ip=~/\./;
+	# work in 32-bit words: one for IPv4, four for IPv6. IPv4 comes out the same as it always did.
+	my @words;
+	if($ip=~/:/)
+	{
+		my $packed=Socket::inet_pton(Socket::AF_INET6(),$ip);
+		return "" unless defined $packed;
+		@words=unpack "N4",$packed;
+	}
+	elsif($ip=~/\./) { @words=(dot_to_dec($ip)) }
+	elsif($ip=~/^[0-9]+$/) { @words=($ip) }
+	else { return "" } # no address, so nothing to mask
 
 	my ($block,$stir)=setup_masking($key,$algorithm);
-	my $mask=0x80000000;
 
-	for(1..32)
+	foreach my $word (@words)
 	{
-		my $bit=$ip&$mask?"1":"0";
-		$block=$stir->($block);
-		$ip^=$mask if(ord($block)&0x80);
-		$block=$bit.$block;
-		$mask>>=1;
+		my $mask=0x80000000;
+		for(1..32)
+		{
+			my $bit=$word&$mask?"1":"0";
+			$block=$stir->($block);
+			$word^=$mask if(ord($block)&0x80);
+			$block=$bit.$block;
+			$mask>>=1;
+		}
 	}
 
-	return sprintf "%08x",$ip;
+	return join "",map { sprintf "%08x",$_ } @words;
 }
 
 sub unmask_ip($$;$)
 {
 	my ($id,$key,$algorithm)=@_;
 
-	$id=hex($id);
+	my @words=map { hex $_ } $id=~/([0-9a-f]{8})/gi; # one word for IPv4, four for IPv6
 
 	my ($block,$stir)=setup_masking($key,$algorithm);
-	my $mask=0x80000000;
 
-	for(1..32)
+	foreach my $word (@words)
 	{
-		$block=$stir->($block);
-		$id^=$mask if(ord($block)&0x80);
-		my $bit=$id&$mask?"1":"0";
-		$block=$bit.$block;
-		$mask>>=1;
+		my $mask=0x80000000;
+		for(1..32)
+		{
+			$block=$stir->($block);
+			$word^=$mask if(ord($block)&0x80);
+			my $bit=$word&$mask?"1":"0";
+			$block=$bit.$block;
+			$mask>>=1;
+		}
 	}
 
-	return dec_to_dot($id);
+	return Socket::inet_ntop(Socket::AF_INET6(),pack "N4",@words) if @words==4;
+	return dec_to_dot($words[0]);
 }
 
 sub setup_masking($$)
@@ -1055,7 +1095,7 @@ sub spam_engine(%)
 	my @spam_files=@{$args{spam_files}||[]};
 	my @trap_fields=@{$args{trap_fields}||[]};
 	my @included_fields=@{$args{included_fields}||[]};
-	my %excluded_fields=map ($_=>1),@{$args{excluded_fields}||[]};
+	my %excluded_fields=map { $_=>1 } @{$args{excluded_fields}||[]};
 	my $query=$args{query}||new CGI;
 	my $charset=$args{charset};
 
@@ -1064,7 +1104,7 @@ sub spam_engine(%)
 	my $spam_checker=compile_spam_checker(@spam_files);
 	my @fields=@included_fields?@included_fields:$query->param;
 	@fields=grep !$excluded_fields{$_},@fields if %excluded_fields;
-	my $fulltext=join "\n",map decode_string($query->param($_),$charset),@fields; #fix warning 2026-12
+	my $fulltext=join "\n",map decode_string(scalar $query->param($_),$charset),@fields;
 	study $fulltext;
 
 	spam_screen($query) if $spam_checker->($fulltext);
@@ -1081,7 +1121,8 @@ sub spam_screen($)
 	print "trying to use an URL that is listed in the spam file. Try ";
 	print "editing your post to remove it. Sorry for any inconvenience.</p>";
 	print "<small style='color:white'><small>";
-	print "$_<br>" for(map decode_string($query->param($_)),$query->param); #fix warning 2026-12
+	# this echoes whatever the visitor sent, so escape it or it is a free script injection
+	print "$_<br>" for(map clean_string(decode_string(scalar $query->param($_))),$query->param);
 	print "</small></small>";
 
 	exit 0;
@@ -1105,10 +1146,11 @@ sub analyze_image($$)
 
 	# find file extension for unknown files
 	my ($ext)=$name=~/\.([^\.]+)$/;
+	$ext="" unless defined $ext; # some files just don't have one
 	return (lc($ext),0,0);
 }
 
-sub safety_check($file)
+sub safety_check($)
 {
 	my ($file)=@_;
 

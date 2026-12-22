@@ -16,6 +16,22 @@ BEGIN { require 'templates.pl'; }
 BEGIN { require 'captcha.pl'; }
 BEGIN { require 'wakautils.pl'; }
 
+# the main code runs before these are defined, so declare them first
+sub show_thread($);
+sub build_pages();
+sub update_threads();
+sub post_stuff($$$$$$$$$$$$);
+sub preview_post($$$);
+sub delete_stuff($@);
+sub delete_thread($);
+sub permasage_thread($$);
+sub close_thread($$);
+sub lock_log();
+sub release_log(;$);
+sub get_stylesheets();
+sub check_admin_pass($);
+sub make_error($);
+
 return 1 if(caller);
 
 
@@ -81,19 +97,19 @@ elsif($task eq "delete")
 {
 	my $password=$query->param("password");
 	my $fileonly=$query->param("fileonly");
-	my @posts=decode_string($query->param("delete")); #fix warning 2026-12
+	my @posts=$query->multi_param("delete"); # one value per ticked checkbox, so we really do want a list
 	delete_stuff($password,$fileonly,@posts);
 }
 elsif($task eq "deletethread")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"))); #fix warning 2026-12
+	make_error(S_BADDELPASS) unless check_admin_pass(scalar $query->param("admin"));
 
 	my $thread=$query->param("thread");
 	delete_thread($thread);
 }
 elsif($task eq "permasagethread")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"))); #fix warning 2026-12
+	make_error(S_BADDELPASS) unless check_admin_pass(scalar $query->param("admin"));
 
 	my $thread=$query->param("thread");
 	my $state=$query->param("state");
@@ -101,14 +117,14 @@ elsif($task eq "permasagethread")
 }
 elsif($task eq "closethread")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"))); #fix warning 2026-12
+	make_error(S_BADDELPASS) unless check_admin_pass(scalar $query->param("admin"));
 	my $thread=$query->param("thread");
 	my $state=$query->param("state");
 	close_thread($thread,$state);
 }
 elsif($task eq "rebuild")
 {
-	make_error(S_BADDELPASS) unless check_admin_pass(decode_string($query->param("admin"))); #fix warning 2026-12
+	make_error(S_BADDELPASS) unless check_admin_pass(scalar $query->param("admin"));
 	build_pages();
 	update_threads();
 }
@@ -119,7 +135,7 @@ else
 
 release_log($log);
 
-if($query->param("r")) { make_http_forward($ENV{HTTP_REFERER},ALTERNATE_REDIRECT) }
+if($query->param("r")) { make_http_forward(($ENV{HTTP_REFERER} or HTML_SELF),ALTERNATE_REDIRECT) }
 else { make_http_forward(HTML_SELF,ALTERNATE_REDIRECT) }
 
 #
@@ -131,12 +147,15 @@ sub show_thread($)
 {
 	my ($path)=@_;
 	my ($threadnum,$ranges)=$path=~m!/([0-9]+)(?:/(.*)|)!i;
+	make_error(S_NOTHREADERR) unless defined $threadnum;
+
 	my $modified=(stat RES_DIR.$threadnum.PAGE_EXT)[9];
+	make_error(S_NOTHREADERR) unless defined $modified;
 
 	if($ENV{HTTP_IF_MODIFIED_SINCE})
 	{
 		my $ifmod=parse_http_date($ENV{HTTP_IF_MODIFIED_SINCE});
-		if($modified<=$ifmod)
+		if(defined $ifmod and $modified<=$ifmod)
 		{
 			print "Status: 304 Not modified\n\n";
 			return;
@@ -296,6 +315,9 @@ sub post_stuff($$$$$$$$$$$$)
 {
 	my ($thread,$name,$link,$title,$comment,$captcha,$key,$password,$markup,$savemarkup,$file,$uploadname)=@_;
 
+	# fields missing from the request come in as undef, treat them like empty ones
+	for($thread,$name,$link,$title,$comment,$captcha,$key,$password,$markup) { $_="" unless defined $_ }
+
 	# get a timestamp for future use
 	my $time=time();
 
@@ -431,6 +453,8 @@ sub preview_post($$$)
 	my ($comment,$markup,$thread)=@_;
 
 	$thread=time() unless $thread;
+	$comment="" unless defined $comment;
+	$markup="" unless defined $markup;
 
 	make_error(S_UNUSUAL) unless grep $markup eq $_,MARKUP_FORMATS;
 	make_error(sprintf(S_TOOLONG,"comment",length($comment)-&MAX_COMMENT_LENGTH)) if length($comment)>MAX_COMMENT_LENGTH;
@@ -532,7 +556,7 @@ sub html_format($$)
 	return $text;
 }
 
-sub raw_html_format($4)
+sub raw_html_format($$)
 {
 	my ($text,$thread)=@_;
 
@@ -622,6 +646,7 @@ sub delete_stuff($@)
 	foreach my $post (@posts)
 	{
 		my ($thread,$num)=$post=~/([0-9]+),([0-9]+)/;
+		make_error(S_UNUSUAL) unless defined $num;
 
 		delete_post($thread,$num,$password,$fileonly);
 	}
@@ -633,7 +658,7 @@ sub trim_threads()
 {
 	my @threads=get_threads(TRIM_METHOD);
 
-	my ($posts,$size);
+	my ($posts,$size)=(0,0);
 	$posts+=$$_{postcount} for(@threads);
 	$size+=-s $_ for(glob(IMG_DIR."*"));
 
@@ -649,7 +674,7 @@ sub trim_threads()
 		foreach my $num (1..$$thread{postcount})
 		{
 			my ($image,$thumb)=get_post_images($thread,$num);
-			$size-=-s $image;
+			$size-=-s $image if(defined $image and -e $image);
 		}
 		$posts-=$$thread{postcount};
 
@@ -836,6 +861,7 @@ sub get_post_images($$)
 {
 	my ($thread,$postnum)=@_;
 	my $post=get_post_text($thread,$postnum);
+	return () unless defined $post;
 
 	my @images;
 	my $img_dir=quotemeta IMG_DIR;
@@ -850,6 +876,7 @@ sub get_post_images($$)
 sub filter_post_ranges($$;$)
 {
 	my ($thread,$ranges,$lines)=@_;
+	$ranges="" unless defined $ranges;
 
 	$thread=read_thread($thread);
 
@@ -1077,7 +1104,7 @@ sub find_key($$)
 	foreach(@{$log})
 	{
 		my @data=split /\s*,\s*/;
-		return 1 if($data[4] eq $key);
+		return 1 if((defined $data[4]?$data[4]:"") eq $key);
 	}
 	return 0;
 }
@@ -1089,7 +1116,7 @@ sub find_md5($$)
 	foreach(@{$log})
 	{
 		my @data=split /\s*,\s*/;
-		return ($data[0],$data[1]) if($data[5] eq $md5 and -e $data[6]);
+		return ($data[0],$data[1]) if(defined $data[6] and $data[5] eq $md5 and -e $data[6]); # posts without a file have no md5
 	}
 	return ();
 }
@@ -1100,7 +1127,7 @@ sub lock_log()
 	eval "flock LOGFILE,LOCK_EX"; # may not work on some platforms - ignore it if it does not.
 	seek LOGFILE,0,0;
 
-	my @log=grep { /^([0-9]+)/; -e RES_DIR.$1.PAGE_EXT } read_array(\*LOGFILE);
+	my @log=grep { /^([0-9]+)/ and -e RES_DIR.$1.PAGE_EXT } read_array(\*LOGFILE);
 
 	# should remove MD5 for deleted files somehow
 	return \@log;
@@ -1126,6 +1153,8 @@ sub add_log($$$$$$$)
 
 	$password=encrypt_string(hide_password($password),"cryptpass");
 	$ip=encrypt_string($ip,"ip");
+
+	for($md5,$file) { $_="" unless defined $_ } # text posts have neither
 
 	unshift @$log,"$thread,$post,$password,$ip,$key,$md5,$file";
 }
@@ -1184,6 +1213,7 @@ sub get_stylesheets()
 sub check_admin_pass($)
 {
 	my $password=shift;
+	return 0 unless defined $password;
 	return 1 if $password eq ADMIN_PASS;
 	return 1 if $password eq encode_admin_pass(ADMIN_PASS);
 	return 0;
@@ -1191,7 +1221,7 @@ sub check_admin_pass($)
 
 sub encode_admin_pass($)
 {
-	my $crypt=hide_data((shift).$ENV{REMOTE_ADDR},9,"admin",SECRET,1);
+	my $crypt=hide_data((shift).(defined $ENV{REMOTE_ADDR}?$ENV{REMOTE_ADDR}:""),9,"admin",SECRET,1);
 	$crypt=~tr/+/./; # for web shit
 	return $crypt;
 }
