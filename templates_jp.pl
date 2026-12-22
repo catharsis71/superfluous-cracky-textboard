@@ -275,7 +275,7 @@ use constant MAIN_PAGE_TEMPLATE => compile_template( GLOBAL_HEAD_INCLUDE.q{
 		<var $abbreviation>
 		<if $abbreviated>
 			<div class="replyabbrev">
-			<var sprintf(S_TRUNC,"$self/$thread/$num","$self/$thread/l50")>
+			<var sprintf(S_TRUNC,"$self/$thread/$num")>
 			</div>
 		</if>
 

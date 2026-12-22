@@ -13,6 +13,15 @@ BEGIN { require 'config_defaults.pl'; }
 BEGIN { require 'wakautils.pl'; }
 BEGIN { require 'kareha.pl'; }
 
+# the main code runs before these are defined, so declare them first
+sub show_threads(@);
+sub show_list();
+sub show_edit($);
+sub do_save($$);
+sub do_ban($$);
+sub print_http_header();
+sub read_log();
+
 
 use constant KAREHA_SCRIPT => 'kareha.pl';
 
@@ -204,7 +213,7 @@ use constant LIST_TEMPLATE => compile_template(ADMIN_HEAD_INCLUDE.q{
 });
 
 use constant LOGIN_TEMPLATE => compile_template(ADMIN_HEAD_INCLUDE.q{
-<form action="<var $ENV{SCRIPT_NAME}.$ENV{PATH_INFO}>" method="post">
+<form action="<var clean_string($ENV{SCRIPT_NAME}.$ENV{PATH_INFO})>" method="post">
 <if $failed><div align="center"><strong>Password incorrect</strong></div></if>
 <div align="center">
 Admin password:
@@ -226,12 +235,12 @@ my %log=read_log();
 my $query=new CGI;
 my $pass=$query->cookie("adminpass");
 
-if($pass ne ENCODED_PASS)
+if(!defined $pass or $pass ne ENCODED_PASS)
 {
 	my $password=$query->param("berra");
 	my $failed;
 
-	if($password ne ADMIN_PASS)
+	if(!defined $password or $password ne ADMIN_PASS)
 	{
 		print_http_header();
 
@@ -249,7 +258,7 @@ if($pass ne ENCODED_PASS)
 
 my @shownthreads;
 my $showlist;
-my ($threadnum,$ranges,$list,$edit,$ban,$logout,$page)=$ENV{PATH_INFO}=~
+my ($threadnum,$ranges,$list,$edit,$ban,$logout,$page)=(defined $ENV{PATH_INFO}?$ENV{PATH_INFO}:"")=~
 	m!/(?:([0-9]+)(?:/(.*)|)|(list)|(edit)|(ban)|(logout)|p([0-9]+))!i;
 
 if($threadnum)
@@ -265,11 +274,11 @@ elsif($edit)
 	my $filename=$query->param("filename");
 	my $contents=$query->param("contents");
 
-	die "Not an editable file" unless grep { $_ eq $filename } (ADMIN_EDITABLE_FILES);
+	die "Not an editable file" unless defined $filename and grep { $_ eq $filename } (ADMIN_EDITABLE_FILES);
 
 	if(defined $contents)
 	{
-		die unless $query->param('admin') eq ENCODED_PASS;
+		die unless ($query->param('admin')||"") eq ENCODED_PASS;
 		do_save($filename,$contents);
 	}
 	else { show_edit($filename) }
@@ -279,7 +288,7 @@ elsif($ban)
 	my $id=$query->param("id");
 	my $reason=$query->param("reason");
 
-	die unless $query->param('admin') eq ENCODED_PASS;
+	die unless ($query->param('admin')||"") eq ENCODED_PASS;
 
 	do_ban($id,$reason);
 }
@@ -368,8 +377,11 @@ sub do_ban($$)
 	my ($id,$reason)=@_;
 	my $ip;
 
+	$id="" unless defined $id;
+
 	if($id=~/^\d+\.\d+\.\d+\.\d+$/) { $ip=$id }
-	elsif($id=~/^[0-9a-f]{8}$/i) { $ip=unmask_ip($id,make_key("mask",SECRET,32)) }
+	elsif($id=~/:/ and defined Socket::inet_pton(Socket::AF_INET6(),$id)) { $ip=$id }
+	elsif($id=~/^(?:[0-9a-f]{8}|[0-9a-f]{32})$/i) { $ip=unmask_ip($id,make_key("mask",SECRET,32)) }
 	else { die "Invalid address specified" }
 
 	die "Banning is disabled" unless ADMIN_BAN_FILE;
@@ -383,7 +395,7 @@ sub do_ban($$)
 
 	close BANFILE;
 
-	make_http_forward($ENV{HTTP_REFERER},ALTERNATE_REDIRECT);
+	make_http_forward(($ENV{HTTP_REFERER} or $ENV{SCRIPT_NAME}),ALTERNATE_REDIRECT);
 }
 
 sub print_http_header()
@@ -418,6 +430,8 @@ sub decrypt_ip($)
 	my ($str)=@_;
 	my ($iv,$cipher);
 
+	return "" unless defined $str; # post isn't in the log any more
+
 	if(($iv,$cipher)=$str=~/^(.*?)!(.*)$/)
 	{
 		eval "use Digest::MD5 qw(md5)";
@@ -431,12 +445,16 @@ sub decrypt_ip($)
 	{
 		return rc4(decode_base64($cipher),IP_PASSWD.$iv);
 	}
+
+	return "";
 }
 
 sub decrypt_password($)
 {
 	my ($str)=@_;
 	my ($iv,$cipher);
+
+	return "" unless defined $str; # post isn't in the log any more
 
 	if(($iv,$cipher)=$str=~/^(.*?);(.*)$/)
 	{
@@ -461,7 +479,9 @@ sub rc4_old($$)
 		@s[$x,$y]=@s[$y,$x];
     }
 
-	my $x,$y;
+	# only $x restarts at 0. $y keeps its value from the loop above, which isn't proper RC4,
+	# but the old logs were encrypted that way, so "fixing" it makes them unreadable
+	my $x=0;
 
 	my @message=unpack 'C*',$message;
 	for(@message)

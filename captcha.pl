@@ -12,6 +12,11 @@ BEGIN { require "config.pl"; }
 BEGIN { require "config_defaults.pl"; }
 BEGIN { require "wakautils.pl"; }
 
+# the main code runs before these are defined, so declare them first
+sub make_word($);
+sub find_stylesheet_color($$);
+sub make_image($);
+
 return 1 if(caller);
 
 print "Expires: Thu, 12 Oct 1989 00:00:00 GMT\n";
@@ -120,16 +125,6 @@ sub make_word($)
 	return cfg_expand("%W%",%grammar);
 }
 
-sub cfg_expand($%)
-{
-	my ($str,%grammar)=@_;
-	$str=~s/%(\w+)%/
-		my @expansions=@{$grammar{$1}};
-		cfg_expand($expansions[rand @expansions],%grammar);
-	/ge;
-	return $str;
-}
-
 
 
 #
@@ -195,8 +190,8 @@ sub make_image($)
 
 	while(!$pixels[0]) { shift @pixels; } # dump empty lines at the top
 
-	my $height=@pixels;
-	my $width=max (map { $_?scalar(@{$_}):0 } @pixels);
+	$height=@pixels;
+	$width=max (map { $_?scalar(@{$_}):0 } @pixels);
 
 	start_128_gif($width,$height,@background,@foreground);
 	for(my $y=0;$y<$height;$y++) { emit_pixel_block($pixels[$y],$width); }
@@ -213,7 +208,7 @@ sub max(@)
 sub emit_pixel_block($$)
 {
 	my ($pixels,$num)=@_;
-	for(my $i=0;$i<$num;$i++) { emit_gif_pixel($$pixels[$i]); }
+	for(my $i=0;$i<$num;$i++) { emit_gif_pixel($$pixels[$i]||0); }
 }
 
 
@@ -397,5 +392,5 @@ sub end_gif()
 		print pack('C',length($block));
 		print $block;
 	}
-	print pack('C',';');
+	print ';'; # GIF trailer byte. pack('C',';') turned it into a zero, oops
 }
